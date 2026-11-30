@@ -2,6 +2,7 @@ package clog
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -71,11 +72,16 @@ func InitializeLogger() {
 	Logger.SetLevel(level)
 
 	if params.File != "" {
-		_, err := os.OpenFile(params.File, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0666)
+		if err := os.MkdirAll(filepath.Dir(params.File), 0755); err != nil {
+			logrus.Error(err)
+			return
+		}
+		f, err := os.OpenFile(params.File, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0666)
 		if err != nil {
 			logrus.Error(err)
 			return
 		}
+		f.Close()
 
 		rotateFileHook, err := rotatefilehook.NewRotateFileHook(rotatefilehook.RotateFileConfig{
 			Filename:   params.File,

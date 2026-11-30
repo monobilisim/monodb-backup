@@ -10,6 +10,7 @@ builds:
       - CGO_ENABLED=0
     goos:
       - linux
+      - windows # Oracle and MSSQL backups run on Windows servers
     goarch:
       - amd64
     ldflags:

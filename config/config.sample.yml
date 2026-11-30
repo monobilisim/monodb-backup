@@ -1,7 +1,7 @@
 backupDestination: /var/backups
-database: postgresql # mysql or mongodb - default is postgresql
+database: postgresql # or mysql, mongodb, mssql (Windows), oracle (Windows) - default is postgresql
 runEveryCron: "@every 1m" # run every minute
-databases: # all databases if empty
+databases: # all databases if empty. For oracle: schema names, or FULL for the whole database (default)
   - db1
   - db2
 exclude: # databases to be excluded
@@ -12,6 +12,7 @@ format:
   # gzip or 7zip. gzip if empty
   # gzip for postgresql doesn't use gzip directly but uses custom format to take sql dump with the same algorithm as gzip
   # for mysql; if encryption is enabled, it will use 7zip even if the format is gzip
+  # for oracle; always gzip (built in), or 7zip when archivePass is set (7z.exe must be on PATH)
 backupAsTables: false # Backup MySQL databases as tables
 removeLocal: true
 archivePass: # Password for encrypting backups. No encryption if empty
@@ -31,6 +32,9 @@ remote:
   port: 5432
   user: postgres # necessary for mysql, even if isRemote false
   password: password # necessary for mysql, even if isRemote false
+  # for oracle: isRemote must be true and host must be host/SERVICE_NAME, e.g. 127.0.0.1/ORCL (port defaults to 1521)
+oracle: # only used when database is oracle. Backups use Data Pump (expdp from the server's Oracle home, must be on PATH)
+  directory: DATA_PUMP_DIR # Oracle DIRECTORY object the database writes the raw dump to before it is compressed into backupDestination. DATA_PUMP_DIR if empty
 backupType:
   type: minio
   info:

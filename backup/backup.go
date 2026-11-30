@@ -97,8 +97,8 @@ func dumpDB(db string, dst string) (string, string, error) {
 		return dumpMSSQLDB(db, dst)
 	case "mongodb":
 		return dumpMongoDB(db, dst)
-	//case "oracle":
-	//	return dumpOracleDB(db, dst)
+	case "oracle":
+		return dumpOracleDB(db, dst)
 	default:
 		return dumpPSQLDb(db, dst)
 	}
@@ -161,7 +161,7 @@ func Backup() {
 		mu.Unlock()
 		var dst string
 		if runtime.GOOS == "windows" {
-			dst = strings.TrimSuffix(params.BackupDestination, "/") + db
+			dst = filepath.Join(params.BackupDestination, db)
 		} else {
 			dst = strings.TrimSuffix(params.BackupDestination, "/") + "/" + nameWithPath(db)
 		}

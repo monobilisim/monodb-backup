@@ -53,6 +53,10 @@ func SendAlarm(message string, isError bool) {
 			return "MySQL"
 		case "mongodb":
 			return "MongoDB"
+		case "mssql":
+			return "MSSQL"
+		case "oracle":
+			return "Oracle"
 		default:
 			return "PostgreSQL"
 		}

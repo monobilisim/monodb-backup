@@ -21,6 +21,7 @@ type Params struct {
 	Base64            bool // Remote.Host, Remote.User, Remote.Password, Target.Host, Target.Password
 	Rotation          Rotation
 	Remote            Remote
+	Oracle            Oracle
 	RunEveryCron      string
 	BackupType        BackupType
 	Retry             bool
@@ -85,6 +86,10 @@ type Remote struct {
 	Port     string
 	User     string
 	Password string
+}
+
+type Oracle struct {
+	Directory string // Oracle DIRECTORY object expdp writes the raw dump to; DATA_PUMP_DIR if empty
 }
 
 type Webhook struct {

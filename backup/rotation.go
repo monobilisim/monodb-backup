@@ -4,6 +4,8 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -68,13 +70,26 @@ func dumpName(db string, rotation config.Rotation, buName string) string {
 	}
 }
 
-func updateRotatedTimestamp(db, targetID string) {
-	timestamp := time.Now().Format(time.RFC3339)
-	filename := "/tmp/monodb-rotated-" + db
+func rotatedMarkerPath(db, targetID string) string {
+	dir := "/tmp"
+	if runtime.GOOS == "windows" {
+		dir = os.TempDir()
+		if pd := os.Getenv("ProgramData"); pd != "" {
+			dir = filepath.Join(pd, "monodb-backup")
+			_ = os.MkdirAll(dir, 0755)
+		}
+	}
+	name := "monodb-rotated-" + db
 	if targetID != "" {
 		hash := md5.Sum([]byte(targetID))
-		filename += "-" + hex.EncodeToString(hash[:])
+		name += "-" + hex.EncodeToString(hash[:])
 	}
+	return filepath.Join(dir, name)
+}
+
+func updateRotatedTimestamp(db, targetID string) {
+	timestamp := time.Now().Format(time.RFC3339)
+	filename := rotatedMarkerPath(db, targetID)
 	err := os.WriteFile(filename, []byte(timestamp), 0644)
 	if err != nil {
 		logger.Error("Failed to update rotated timestamp: " + err.Error())
@@ -82,11 +97,7 @@ func updateRotatedTimestamp(db, targetID string) {
 }
 
 func isRotated(db, targetID string) bool {
-	filename := "/tmp/monodb-rotated-" + db
-	if targetID != "" {
-		hash := md5.Sum([]byte(targetID))
-		filename += "-" + hex.EncodeToString(hash[:])
-	}
+	filename := rotatedMarkerPath(db, targetID)
 	timestamp, err := os.ReadFile(filename)
 	if err != nil {
 		logger.Info("Failed to read rotated timestamp: " + err.Error())
