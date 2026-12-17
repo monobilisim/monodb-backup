@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"monodb-backup/config"
-	"monodb-backup/notify"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -42,6 +41,7 @@ func mustGetSystemCertPool() *x509.CertPool {
 
 func InitializeS3Session() {
 	ctx := context.Background()
+	uploaders = nil // with runEveryCron this runs before each backup
 
 	for _, s3Instance := range params.BackupType.Info {
 		configOptions := []func(*awsconfig.LoadOptions) error{
@@ -300,18 +300,26 @@ func cleanupS3(ctx context.Context, s3Instance *uploaderStruct) error {
 
 }
 
-func uploadToS3(src, dst, db string) {
+// uploadToS3 uploads the file at src as dst to every S3 target. It returns one result
+// per target, in the order of uploaders.
+func uploadToS3(src, dst, db string) []error {
 	ctx := context.Background()
-	for _, s3Instance := range uploaders {
+	errs := make([]error, len(uploaders))
+	for i, s3Instance := range uploaders {
 		finalDst := nameWithPath(dst)
 		if s3Instance.instance.Path != "" {
 			finalDst = s3Instance.instance.Path + "/" + finalDst
 		}
-		err := uploadFileToS3(ctx, src, finalDst, db, nil, &s3Instance)
-		if err != nil {
-			notify.FailedDBList = append(notify.FailedDBList, db+" - "+src+" - "+err.Error())
-		} else {
-			notify.SuccessfulDBList = append(notify.SuccessfulDBList, db+" - "+src)
-		}
+		errs[i] = uploadFileToS3(ctx, src, finalDst, db, nil, &s3Instance)
 	}
+	return errs
+}
+
+// s3TargetName names an S3 target in reports: endpoint, bucket and path.
+func s3TargetName(target config.BackupTypeInfo) string {
+	name := strings.TrimSuffix(target.Endpoint, "/") + "/" + target.Bucket
+	if target.Path != "" {
+		name += "/" + strings.Trim(target.Path, "/")
+	}
+	return name
 }

@@ -16,14 +16,16 @@ var logger *clog.CustomLogger = &clog.Logger
 var FailedDBList []string
 var SuccessfulDBList []string
 
+// SendSingleEntityAlarm sends the run's report: the failures, then the successes.
+// SendAlarm checks whether email and the webhook are enabled.
 func SendSingleEntityAlarm() {
-	if !webhookStruct.Enabled {
-		return
-	}
-
 	if len(FailedDBList) != 0 {
 		SendAlarm("Failed to backup the following databases:\n- "+strings.Join(FailedDBList, "\n- "), true)
+		// After a failure the webhook gets the success list as well, even with onlyOnError,
+		// so its report is complete. The setting is restored for the next scheduled run.
+		onlyOnError := webhookStruct.OnlyOnError
 		webhookStruct.OnlyOnError = false
+		defer func() { webhookStruct.OnlyOnError = onlyOnError }()
 	}
 	if len(SuccessfulDBList) != 0 {
 		SendAlarm("Successfully backed up the following databases:\n- "+strings.Join(SuccessfulDBList, "\n- "), false)

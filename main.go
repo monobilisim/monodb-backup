@@ -70,11 +70,12 @@ func main() {
 }
 
 func initBackup() {
+	backup.ResetRunState()
 	if config.Parameters.BackupType.Type == "minio" || config.Parameters.BackupType.Type == "s3" {
 		backup.InitializeS3Session()
 	}
 	backup.Backup()
-	if len(notify.FailedDBList) > 0 && config.Parameters.Retry {
+	if len(backup.FailedDBNames) > 0 && config.Parameters.Retry {
 		backup.Retrying = true
 		backup.Backup()
 	}

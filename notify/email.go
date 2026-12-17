@@ -2,6 +2,7 @@ package notify
 
 import (
 	"crypto/tls"
+	"html"
 	"monodb-backup/config"
 	"strconv"
 	"strings"
@@ -49,7 +50,10 @@ func Email(subject string, message string, isError bool) error {
 	m.SetHeader("From", from)
 	m.SetHeader("To", to...)
 	m.SetHeader("Subject", subject)
-	m.SetBody("text/html", message)
+	// The message is plain text with one item per line. An HTML-only body would run
+	// the lines together, so the HTML version keeps them with <br>.
+	m.SetBody("text/plain", message)
+	m.AddAlternative("text/html", strings.ReplaceAll(html.EscapeString(message), "\n", "<br>\n"))
 
 	return d.DialAndSend(m)
 

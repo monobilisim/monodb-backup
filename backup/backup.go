@@ -52,10 +52,29 @@ func SendHourlyUptimeStatus() {
 	}
 }
 
+// ResetRunState clears what the previous run collected. With runEveryCron the process
+// stays up, so without this the reports and the retry list would carry over.
+func ResetRunState() {
+	Retrying = false
+	FailedDBNames = nil
+	notify.FailedDBList = nil
+	notify.SuccessfulDBList = nil
+}
+
 func getDBList() []string {
 	if Retrying {
-		dbList := FailedDBNames
-		notify.FailedDBList = nil
+		var dbList []string
+		seen := make(map[string]bool)
+		for _, db := range FailedDBNames {
+			if !seen[db] {
+				seen[db] = true
+				dbList = append(dbList, db)
+			}
+		}
+		FailedDBNames = nil
+		// The retried dbs are reported afresh; entries about any other db are kept.
+		notify.FailedDBList = withoutEntriesFor(notify.FailedDBList, dbList)
+		notify.SuccessfulDBList = withoutEntriesFor(notify.SuccessfulDBList, dbList)
 		return dbList
 	}
 	switch params.Database {
@@ -119,10 +138,10 @@ func Backup() {
 		now:    time.Now().Format("2006-01-02-150405"),
 	}
 
-	if len(params.Databases) == 0 || Retrying {
+	databases := params.Databases
+	if len(databases) == 0 || Retrying {
 		logger.Info("Getting database list...")
-		databases := getDBList()
-		params.Databases = databases
+		databases = getDBList()
 	}
 
 	if len(params.Exclude) != 0 {
@@ -131,17 +150,17 @@ func Backup() {
 			excludeMap[item] = true
 		}
 
-		tmpDatabases := make([]string, 0, len(params.Databases))
-		for _, item := range params.Databases {
+		tmpDatabases := make([]string, 0, len(databases))
+		for _, item := range databases {
 			if !excludeMap[item] {
 				tmpDatabases = append(tmpDatabases, item)
 			}
 		}
-		params.Databases = tmpDatabases
+		databases = tmpDatabases
 	}
 
 	if streamable && (params.BackupType.Type == "minio" || params.BackupType.Type == "s3") {
-		for _, db := range params.Databases {
+		for _, db := range databases {
 			mu.Lock()
 			currentDB = db
 			currentDBStartTime = time.Now()
@@ -154,7 +173,7 @@ func Backup() {
 		logger.Info("monodb-backup streamable job finished.")
 		return
 	}
-	for _, db := range params.Databases {
+	for _, db := range databases {
 		mu.Lock()
 		currentDB = db
 		currentDBStartTime = time.Now()
@@ -171,17 +190,26 @@ func Backup() {
 			dst = dst + "/" + fullPath[i]
 		}
 		if params.BackupAsTables && db != "mysql" && params.Database != "mongodb" {
-			dumpPaths, names, err := dumpDBWithTables(db, dst)
+			dumpPaths, names, failedTables, err := dumpDBWithTables(db, dst)
 			if err != nil {
-				// notify.SendAlarm("Problem during backing up "+db+" - Error: "+err.Error(), true)
-				// itWorksNow("", false)
+				// dumpDBWithTables has already added the error to notify.FailedDBList.
+				FailedDBNames = append(FailedDBNames, db)
 			} else {
-				logger.Info("Successfully backed up database:" + db + " with its tables separately, at " + params.BackupDestination + "/" + db)
-				// notify.SendAlarm("Successfully backed up "+db+" at "+params.BackupDestination+"/"+db, false)
-				for i, filePath := range dumpPaths {
-					name := names[i]
-					upload(name, db, filePath)
+				note := ""
+				if len(failedTables) == 0 {
+					logger.Info("Successfully backed up database:" + db + " with its tables separately, at " + params.BackupDestination + "/" + db)
+				} else {
+					// Each failed table is already listed in notify.FailedDBList. The db goes in
+					// FailedDBNames too, so that a retry dumps it again.
+					FailedDBNames = append(FailedDBNames, db)
+					logger.Warn("Backed up database:" + db + " with its tables separately, at " + params.BackupDestination + "/" + db + ", but " + strconv.Itoa(len(failedTables)) + " table(s) failed: " + strings.Join(failedTables, ", "))
+					note = " (" + strconv.Itoa(len(failedTables)) + " table(s) failed: " + strings.Join(failedTables, ", ") + ")"
 				}
+				reached := make([]int, len(uploadTargets()))
+				for i, filePath := range dumpPaths {
+					upload(names[i], db, filePath, reached)
+				}
+				reportBackedUp(db, note, len(dumpPaths), reached)
 			}
 
 		} else {
@@ -193,10 +221,9 @@ func Backup() {
 				// itWorksNow("", false)
 			} else {
 				logger.Info("Successfully backed up database:" + db + " at " + filePath)
-				// notify.SendAlarm("Successfully backed up "+db+" at "+filePath, false)
-				notify.SuccessfulDBList = append(notify.SuccessfulDBList, db)
-
-				upload(name, db, filePath)
+				reached := make([]int, len(uploadTargets()))
+				upload(name, db, filePath, reached)
+				reportBackedUp(db, "", 1, reached)
 			}
 		}
 		if params.RemoveLocal {
@@ -279,47 +306,113 @@ func uploadWhileDumping(db string) {
 		case uploadErr := <-channel:
 			if uploadErr != nil {
 				logger.Error(strconv.Itoa(i+1) + ") " + db + " - " + "Couldn't upload to S3: " + uploaders[i].instance.Endpoint + "  - Error: " + uploadErr.Error())
-				notify.FailedDBList = append(notify.FailedDBList, db+" to "+uploaders[i].instance.Endpoint+" - Error: "+uploadErr.Error())
+				notify.FailedDBList = append(notify.FailedDBList, db+" to "+s3TargetName(uploaders[i].instance)+" - Error: "+uploadErr.Error())
 				FailedDBNames = append(FailedDBNames, db)
 			} else {
 				message := strconv.Itoa(i+1) + ") " + db + " - " + "Successfully uploaded to S3: " + uploaders[i].instance.Endpoint
 				logger.Info(message)
-				notify.SuccessfulDBList = append(notify.SuccessfulDBList, db+" to "+uploaders[i].instance.Endpoint)
+				notify.SuccessfulDBList = append(notify.SuccessfulDBList, db+" to "+s3TargetName(uploaders[i].instance))
 			}
 		case <-ctx.Done():
 			logger.Error(strconv.Itoa(i+1) + ") " + db + " - Upload timed out or was cancelled")
-			notify.FailedDBList = append(notify.FailedDBList, db+" to "+uploaders[i].instance.Endpoint+" - Error: timeout")
+			notify.FailedDBList = append(notify.FailedDBList, db+" to "+s3TargetName(uploaders[i].instance)+" - Error: timeout")
 			FailedDBNames = append(FailedDBNames, db)
 		}
 	}
 }
 
-func upload(name, db, filePath string) {
-	var err error
+// withoutEntriesFor returns the report entries that are not about any of dbs. An
+// entry starts with its db's name, followed by a space or nothing.
+func withoutEntriesFor(entries, dbs []string) []string {
+	var kept []string
+	for _, entry := range entries {
+		about := false
+		for _, db := range dbs {
+			if entry == db || strings.HasPrefix(entry, db+" ") {
+				about = true
+				break
+			}
+		}
+		if !about {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
+}
+
+// uploadTargets names where backups are sent, in the order upload counts them. It is
+// empty when backups are only kept locally.
+func uploadTargets() []string {
+	var targets []string
 	switch params.BackupType.Type {
 	case "s3", "minio":
-		uploadToS3(filePath, name, db)
-	case "sftp":
-		for _, target := range params.BackupType.Info[0].Targets {
-			err = SendSFTP(filePath, name, db, target)
+		for _, u := range uploaders {
+			targets = append(targets, s3TargetName(u.instance))
+		}
+	case "sftp", "rsync":
+		if len(params.BackupType.Info) > 0 {
+			for _, target := range params.BackupType.Info[0].Targets {
+				targets = append(targets, target.Host+":"+target.Path)
+			}
+		}
+	}
+	return targets
+}
+
+// upload sends one dump file to every upload target and counts each target it reached
+// in reached, indexed like uploadTargets. A failed upload is added to the failure
+// report and to FailedDBNames, so that a retry backs the db up again.
+func upload(name, db, filePath string, reached []int) {
+	targets := uploadTargets()
+	fail := func(i int, message string) {
+		notify.FailedDBList = append(notify.FailedDBList, db+" - "+name+" to "+targets[i]+" - Error: "+message)
+		FailedDBNames = append(FailedDBNames, db)
+	}
+	switch params.BackupType.Type {
+	case "s3", "minio":
+		for i, err := range uploadToS3(filePath, name, db) {
 			if err != nil {
-				// itWorksNow("", false)
-				notify.FailedDBList = append(notify.FailedDBList, db+" - "+name+" - Error: "+err.Error())
-				FailedDBNames = append(FailedDBNames, db)
+				fail(i, err.Error())
 			} else {
-				notify.SuccessfulDBList = append(notify.SuccessfulDBList, db+" - "+name)
+				reached[i]++
+			}
+		}
+	case "sftp":
+		for i, target := range params.BackupType.Info[0].Targets {
+			if err := SendSFTP(filePath, name, db, target); err != nil {
+				fail(i, err.Error())
+			} else {
+				reached[i]++
 			}
 		}
 	case "rsync":
-		for _, target := range params.BackupType.Info[0].Targets {
-			message, err := SendRsync(filePath, name, db, target)
-			if err != nil {
-				// itWorksNow("", false)
-				notify.FailedDBList = append(notify.FailedDBList, db+" - "+message)
-				FailedDBNames = append(FailedDBNames, db)
+		for i, target := range params.BackupType.Info[0].Targets {
+			if message, err := SendRsync(filePath, name, db, target); err != nil {
+				fail(i, message)
 			} else {
-				notify.SuccessfulDBList = append(notify.SuccessfulDBList, db+" - "+name)
+				reached[i]++
 			}
+		}
+	}
+}
+
+// reportBackedUp adds db to the success report: one line per upload target that got
+// its files, or a single line when backups are only kept locally. A target that got
+// none of them is left out, since its failures are already in the failure report.
+// note, if any, follows the db's name.
+func reportBackedUp(db, note string, files int, reached []int) {
+	targets := uploadTargets()
+	if len(targets) == 0 {
+		notify.SuccessfulDBList = append(notify.SuccessfulDBList, db+note)
+		return
+	}
+	for i, target := range targets {
+		switch {
+		case reached[i] == 0:
+		case reached[i] < files:
+			notify.SuccessfulDBList = append(notify.SuccessfulDBList, db+note+" to "+target+" ("+strconv.Itoa(reached[i])+" of "+strconv.Itoa(files)+" files)")
+		default:
+			notify.SuccessfulDBList = append(notify.SuccessfulDBList, db+note+" to "+target)
 		}
 	}
 }

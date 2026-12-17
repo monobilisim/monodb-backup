@@ -237,21 +237,22 @@ func dumpAndUploadMySQL(db string, pipeWriters []*io.PipeWriter) error {
 	return nil
 }
 
-func dumpDBWithTables(db, dst string) ([]string, []string, error) {
-	var dumpPaths, names []string
+// dumpDBWithTables dumps each table of db into its own file. A table that fails is
+// recorded in notify.FailedDBList and skipped; its name is returned in failedTables.
+func dumpDBWithTables(db, dst string) (dumpPaths, names, failedTables []string, err error) {
 	oldDst := dst
 	if err := os.MkdirAll(dst+"/"+db, 0770); err != nil {
 		message := "Couldn't create parent direectories at backup destination. dst: " + dst + "/" + db + " - Error: " + err.Error()
 		logger.Error(message)
 		notify.FailedDBList = append(notify.FailedDBList, db+" - "+message)
-		return make([]string, 0), make([]string, 0), err
+		return nil, nil, nil, err
 	}
 	tableList, metaFile, err := getTableList(db, dst)
 	if err != nil {
 		message := "Couldn't get the list of tables. Error: " + err.Error()
 		logger.Error(message)
 		notify.FailedDBList = append(notify.FailedDBList, db+" - "+message)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	dumpPaths = append(dumpPaths, metaFile)
 	names = append(names, filepath.Dir(dumpName(db, params.Rotation, ""))+"/"+db+".meta")
@@ -264,12 +265,13 @@ func dumpDBWithTables(db, dst string) ([]string, []string, error) {
 			message := "Couldn't dump databases. Error: " + err.Error()
 			logger.Error(message)
 			notify.FailedDBList = append(notify.FailedDBList, db+" - table: "+table+" - "+message)
+			failedTables = append(failedTables, table)
 			continue
 		}
 		dumpPaths = append(dumpPaths, fPath)
 		names = append(names, name)
 	}
-	return dumpPaths, names, nil
+	return dumpPaths, names, failedTables, nil
 }
 
 func dumpTable(db, table, dst string) (string, string, error) {
