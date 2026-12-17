@@ -414,10 +414,16 @@ func mysqlDump(db, name, dst string, encrypted bool, mysqlArgs []string) (string
 	} else {
 		name = name + ".sql.7z"
 		dumpPath = dst + "/" + name
+		sevenZipArgs := []string{"-ms=on"}
 		if encrypted {
-			cmd2 = exec.Command("7z", "a", "-t7z", "-ms=on", "-mhe=on", "-p"+params.ArchivePass, "-si", dumpPath)
-		} else {
-			cmd2 = exec.Command("7z", "a", "-t7z", "-ms=on", "-si", dumpPath)
+			sevenZipArgs = append(sevenZipArgs, "-mhe=on", "-p"+params.ArchivePass)
+		}
+		cmd2, err = newSevenZipCmd(dumpPath, sevenZipArgs...)
+		if err != nil {
+			logger.Error("Couldn't remove old archive " + dumpPath + " - Error: " + err.Error())
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return "", "", err
 		}
 
 		cmd2.Stdin = stdout

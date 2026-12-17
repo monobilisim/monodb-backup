@@ -135,6 +135,11 @@ func dumpPSQLDb(db string, dst string) (string, string, error) {
 		case "gzip":
 			name = name + ".dump.7z"
 			dumpPath = dst + "/" + name
+			cmd2, err := newSevenZipCmd(dumpPath, "-mx0", "-mhe=on", "-p"+params.ArchivePass)
+			if err != nil {
+				logger.Error("Couldn't remove old archive " + dumpPath + " - Error: " + err.Error())
+				return "", "", err
+			}
 			pgDumpArgs = append(pgDumpArgs, "-Fc")
 			cmd = exec.Command("/usr/bin/pg_dump", pgDumpArgs...)
 			stdout, err := cmd.StdoutPipe()
@@ -148,7 +153,6 @@ func dumpPSQLDb(db string, dst string) (string, string, error) {
 				logger.Error("Couldn't back up " + db + " - Error: " + err.Error() + " - " + stderr1.String())
 				return "", "", err
 			}
-			cmd2 := exec.Command("7z", "a", "-t7z", "-mx0", "-mhe=on", "-p"+params.ArchivePass, "-si", dumpPath)
 			cmd2.Stdin = stdout
 			cmd2.Stderr = &stderr
 
@@ -160,6 +164,11 @@ func dumpPSQLDb(db string, dst string) (string, string, error) {
 		case "7zip":
 			name = name + ".sql.7z"
 			dumpPath = dst + "/" + name
+			cmd2, err := newSevenZipCmd(dumpPath, "-ms=on", "-mhe=on", "-p"+params.ArchivePass)
+			if err != nil {
+				logger.Error("Couldn't remove old archive " + dumpPath + " - Error: " + err.Error())
+				return "", "", err
+			}
 			cmd = exec.Command("/usr/bin/pg_dump", pgDumpArgs...)
 			stdout, err := cmd.StdoutPipe()
 			if err != nil {
@@ -172,7 +181,6 @@ func dumpPSQLDb(db string, dst string) (string, string, error) {
 				logger.Error("Couldn't back up " + db + " - Error: " + err.Error() + " - " + stderr1.String())
 				return "", "", err
 			}
-			cmd2 := exec.Command("7z", "a", "-t7z", "-ms=on", "-mhe=on", "-p"+params.ArchivePass, "-si", dumpPath)
 			cmd2.Stdin = stdout
 			cmd2.Stderr = &stderr
 

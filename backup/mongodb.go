@@ -170,7 +170,7 @@ func dumpMongoDB(db string, dst string) (string, string, error) {
 		return dumpPath, name, nil
 	}
 
-	sevenZipArgs := []string{"a", "-t7z", "-mhe=on", "-p" + params.ArchivePass, "-si"}
+	sevenZipArgs := []string{"-mhe=on", "-p" + params.ArchivePass}
 	args = append(args, "--archive")
 	if format == "gzip" {
 		name += ".archive.gz.7z"
@@ -181,6 +181,12 @@ func dumpMongoDB(db string, dst string) (string, string, error) {
 		sevenZipArgs = append(sevenZipArgs, "-ms=on")
 	}
 	dumpPath := dst + "/" + name
+	cmd2, err := newSevenZipCmd(dumpPath, sevenZipArgs...)
+	if err != nil {
+		logger.Error("Couldn't remove old archive " + dumpPath + " - Error: " + err.Error())
+		return "", "", err
+	}
+	cmd2.Stderr = &stderr
 
 	cmd, cleanup, err := mongoDumpCommand(args)
 	if err != nil {
@@ -188,8 +194,6 @@ func dumpMongoDB(db string, dst string) (string, string, error) {
 	}
 	defer cleanup()
 	cmd.Stderr = &stderr1
-	cmd2 := exec.Command("7z", append(sevenZipArgs, dumpPath)...)
-	cmd2.Stderr = &stderr
 	if err := runMongoEncryptedPipeline(cmd, cmd2); err != nil {
 		logger.Error("Couldn't back up " + db + " - Error: " + err.Error() + " - " + stderr.String() + stderr1.String())
 		return "", "", err

@@ -87,9 +87,11 @@ func dumpMSSQLDB(dbName, dst string) (string, string, error) {
 		logger.Error("Couldn't create parent directories at backup destination " + dst + ". Name: " + name + " - Error: " + err.Error())
 		return "", "", err
 	}
+	// Without INIT, SQL Server appends the backup to a file already at dumpPath, and with
+	// rotation the same name comes back every week.
 	query := "BACKUP DATABASE [" + dbName + "]" +
 		" TO DISK = '" + dumpPath + "'" +
-		" WITH COMPRESSION;"
+		" WITH FORMAT, INIT, COMPRESSION;"
 
 	ctx := context.Background()
 	_, err := mssqlDB.ExecContext(ctx, query) /* `
