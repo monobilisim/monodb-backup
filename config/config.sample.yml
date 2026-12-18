@@ -80,10 +80,12 @@ backupType:
 notify:
   UptimeAlarm: true
   UptimeStartLimit: 6
-  email:
+  email: # at the end of each run, one HTML report: to info, and also to error when the run had errors
     enabled: false
     onlyOnError: false
     insecureSkipVerify: false
+    language: en # en or tr - language of the report
+    logoDir: /usr/local/share/monodb-backup # mono-icon.png and mono-full.png for the report, left out if missing - C:\ProgramData\monodb-backup on Windows
     info:
       smtpHost: smtp.gmail.com
       smtpPort: 587

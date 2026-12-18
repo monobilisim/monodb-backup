@@ -33,6 +33,8 @@ func main() {
 
 	config.ParseParams(filePath)
 	clog.InitializeLogger()
+	// The run report attaches each run's log.
+	clog.Logger.AddHook(notify.RunLog)
 
 	logger := &clog.Logger
 

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="{{.Lang}}"><head><meta charset="utf-8"><title>{{.Subject}}</title></head>
+<body style="margin:0;padding:0;background:#f3f4f6;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f4f6;">
+<tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="640" cellpadding="0" cellspacing="0" border="0" style="width:640px;max-width:640px;background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;font-family:'Segoe UI',Arial,sans-serif;color:#1f2937;">
+
+<tr><td style="padding:20px 28px;border-bottom:3px solid #FA002A;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+    {{if .Icon}}<td valign="middle" width="44"><img src="cid:{{.Icon}}" width="36" height="36" alt="Mono" style="display:block;border:0;"></td>{{end}}
+    <td valign="middle" style="font-size:22px;font-weight:700;color:#111827;letter-spacing:-0.5px;">monodb-backup</td>
+    <td valign="middle" align="right" style="font-size:13px;color:#6b7280;">{{.T.Title}}</td>
+  </tr></table>
+</td></tr>
+
+<tr><td style="padding:24px 28px 8px 28px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{{.Status.BG}};border:1px solid {{.Status.BD}};border-radius:8px;"><tr>
+    <td style="padding:16px 20px;">
+      <div style="font-size:20px;font-weight:700;color:{{.Status.FG}};">{{.Headline}}</div>
+      <div style="font-size:13px;color:#4b5563;padding-top:4px;">{{.DateLine}}</div>
+    </td>
+  </tr></table>
+</td></tr>
+
+<tr><td style="padding:16px 22px 8px 22px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+  {{- range .Tiles}}
+    <td width="25%" style="padding:6px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;"><tr><td style="padding:14px 12px;"><div style="font-size:12px;color:#6b7280;">{{.Label}}</div><div style="font-size:20px;font-weight:700;color:{{.Color}};padding-top:4px;">{{.Value}}</div></td></tr></table></td>
+  {{- end}}
+  </tr></table>
+</td></tr>
+{{with .Disk}}
+<tr><td style="padding:12px 28px 4px 28px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+    <td style="font-size:13px;color:#374151;font-weight:600;">{{.Label}}</td>
+    <td align="right" style="font-size:13px;color:#6b7280;">{{.Summary}}</td>
+  </tr></table>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:8px;"><tr>
+    {{if .Pct}}<td width="{{.Pct}}%" height="10" style="background:{{.Bar}};border-radius:5px 0 0 5px;font-size:0;line-height:0;">&nbsp;</td>{{end}}
+    {{if .Rest}}<td width="{{.Rest}}%" height="10" style="background:#e5e7eb;border-radius:0 5px 5px 0;font-size:0;line-height:0;">&nbsp;</td>{{end}}
+  </tr></table>
+  <div style="font-size:12px;color:{{.Text}};padding-top:6px;">{{.PctText}}</div>
+</td></tr>
+{{end}}
+<tr><td style="padding:20px 28px 4px 28px;">
+  <div style="font-size:15px;font-weight:700;color:#111827;padding-bottom:8px;">{{.T.Details}}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:13px;">
+  {{- range .Details}}
+    <tr><td width="170" valign="top" style="padding:7px 0;color:#6b7280;border-bottom:1px solid #f3f4f6;">{{.Label}}</td><td style="padding:7px 0;border-bottom:1px solid #f3f4f6;{{if .Mono}}font-family:Consolas,monospace;font-size:12px;{{end}}">{{range $i, $v := .Values}}{{if $i}}<br>{{end}}{{$v}}{{end}}</td></tr>
+  {{- end}}
+  </table>
+</td></tr>
+{{if .DBs}}
+<tr><td style="padding:20px 28px 8px 28px;">
+  <div style="font-size:15px;font-weight:700;color:#111827;padding-bottom:8px;">{{.T.Databases}}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:13px;border:1px solid #e5e7eb;border-radius:8px;">
+    <tr style="background:#f9fafb;">
+      <td style="padding:9px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;">{{.T.Database}}</td>
+      <td style="padding:9px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;">{{.T.Status}}</td>
+      <td align="right" style="padding:9px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;">{{.T.Size}}</td>
+      <td align="right" style="padding:9px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;">{{.T.Files}}</td>
+    </tr>
+    {{- range $db := .DBs}}
+    <tr>
+      <td valign="top" style="padding:9px 12px;border-bottom:1px solid #f3f4f6;font-weight:600;">{{.Name}}{{range .Notes}}<div style="font-size:12px;font-weight:400;color:{{$db.NoteColor}};padding-top:3px;">{{.}}</div>{{end}}</td>
+      <td valign="top" style="padding:9px 12px;border-bottom:1px solid #f3f4f6;"><span style="background:{{.Status.BG}};color:{{.Status.FG}};border:1px solid {{.Status.BD}};border-radius:10px;padding:2px 10px;font-size:12px;font-weight:600;white-space:nowrap;">{{.Label}}</span></td>
+      <td valign="top" align="right" style="padding:9px 12px;border-bottom:1px solid #f3f4f6;white-space:nowrap;">{{.Size}}</td>
+      <td valign="top" align="right" style="padding:9px 12px;border-bottom:1px solid #f3f4f6;">{{.Files}}</td>
+    </tr>
+    {{- end}}
+  </table>
+</td></tr>
+{{end}}
+{{- if .Errors}}
+<tr><td style="padding:20px 28px 8px 28px;">
+  <div style="font-size:15px;font-weight:700;color:#b42318;padding-bottom:8px;">{{.ErrorsTitle}}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#fef3f2;border:1px solid #fecdca;border-radius:8px;"><tr><td style="padding:12px 14px;font-family:Consolas,monospace;font-size:12px;color:#7a271a;line-height:18px;word-break:break-word;">
+    {{- range $i, $e := .Errors}}{{if $i}}<br>{{end}}{{$e}}{{end -}}
+  </td></tr></table>
+  {{if .ErrorsNote}}<div style="font-size:12px;color:#6b7280;padding-top:6px;">{{.ErrorsNote}}</div>{{end}}
+</td></tr>
+{{- end}}
+<tr><td style="padding:20px 28px 22px 28px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #e5e7eb;"><tr>
+    <td style="padding-top:14px;font-size:12px;color:#9ca3af;line-height:18px;">
+      {{.Footer}}<br>
+      {{.T.FooterLog}}<br>
+      <a href="https://github.com/monobilisim/monodb-backup" style="color:#6b7280;text-decoration:underline;">github.com/monobilisim/monodb-backup</a>
+    </td>
+    <td align="right" valign="top" style="padding-top:14px;padding-left:12px;white-space:nowrap;"><a href="https://mono.tr/" style="color:#FA002A;font-size:12px;font-weight:600;text-decoration:none;">{{if .Full}}<img src="cid:{{.Full}}" width="74" height="16" alt="Mono Bilişim" style="display:block;border:0;">{{else}}Mono Bilişim{{end}}</a></td>
+  </tr></table>
+</td></tr>
+
+</table>
+</td></tr>
+</table>
+</body></html>

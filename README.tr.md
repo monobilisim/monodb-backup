@@ -70,7 +70,7 @@ Yapılandırma dosyası YAML biçimindedir. Mevcut seçenekler şunlardır:
 - `archivePass` - Yedekleri 7z ile şifrelerken kullanılacak parola.
 - `s3` - Yedeklemeler için S3 yapılandırması
 - `minio` - Yedeklemeler için Minio yapılandırması
-- `notify` - E-posta ve webhook bildirim yapılandırması
+- `notify` - E-posta ve webhook bildirim yapılandırması. E-posta, her çalıştırmanın sonunda tek bir HTML rapor gönderir: her veritabanının durumu, boyutu ve dosyaları, disk doluluğu ve hatalar; çalıştırmanın logu ektedir. Rapor `info` alıcılarına, çalıştırmada hata olduysa `error` alıcılarına da gider; `onlyOnError` açıksa hatasız bir çalıştırmada gönderilmez. `language` raporun dilini (`en` veya `tr`), `logoDir` ise başlık ve altbilgideki `mono-icon.png` ve `mono-full.png` dosyalarının bulunduğu klasörü belirler
 - `log` - log yapılandırması
 
 Örnek bir yapılandırma dosyası için `config/config.sample.yml` dosyasına bakın.

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"monodb-backup/notify"
@@ -59,6 +60,7 @@ func ResetRunState() {
 	FailedDBNames = nil
 	notify.FailedDBList = nil
 	notify.SuccessfulDBList = nil
+	notify.StartRun()
 }
 
 func getDBList() []string {
@@ -159,6 +161,8 @@ func Backup() {
 		databases = tmpDatabases
 	}
 
+	notify.SetTargets(uploadTargets())
+
 	if streamable && (params.BackupType.Type == "minio" || params.BackupType.Type == "s3") {
 		for _, db := range databases {
 			mu.Lock()
@@ -194,6 +198,7 @@ func Backup() {
 			if err != nil {
 				// dumpDBWithTables has already added the error to notify.FailedDBList.
 				FailedDBNames = append(FailedDBNames, db)
+				notify.RecordDB(notify.DBResult{Name: db, DumpError: err.Error()})
 			} else {
 				note := ""
 				if len(failedTables) == 0 {
@@ -210,6 +215,8 @@ func Backup() {
 					upload(names[i], db, filePath, reached)
 				}
 				reportBackedUp(db, note, len(dumpPaths), reached)
+				// dumpPaths holds the database's .meta file and one dump per table.
+				recordDumped(notify.DBResult{Name: db, Paths: dumpPaths, FailedTables: failedTables, TablesDumped: len(dumpPaths) - 1}, reached)
 			}
 
 		} else {
@@ -218,12 +225,13 @@ func Backup() {
 				// notify.SendAlarm("Problem during backing up "+db+" - Error: "+err.Error(), true)
 				notify.FailedDBList = append(notify.FailedDBList, db+" - Error: "+err.Error())
 				FailedDBNames = append(FailedDBNames, db)
-				// itWorksNow("", false)
+				notify.RecordDB(notify.DBResult{Name: db, DumpError: err.Error()})
 			} else {
 				logger.Info("Successfully backed up database:" + db + " at " + filePath)
 				reached := make([]int, len(uploadTargets()))
 				upload(name, db, filePath, reached)
 				reportBackedUp(db, "", 1, reached)
+				recordDumped(notify.DBResult{Name: db, Paths: []string{filePath}}, reached)
 			}
 		}
 		if params.RemoveLocal {
@@ -272,14 +280,17 @@ func uploadWhileDumping(db string) {
 	}
 	var pipeWriters []*io.PipeWriter
 	var uploadDone []chan error
+	var counters []*countingReader
 	for i, instance := range uploaders {
 		dumpPath := instance.instance.Path + "/" + name
 		pipeReader, pipeWriter := io.Pipe()
 		pipeWriters = append(pipeWriters, pipeWriter)
 		uploadDone = append(uploadDone, make(chan error))
+		counter := &countingReader{r: pipeReader}
+		counters = append(counters, counter)
 		go func(i int, instance uploaderStruct) {
 
-			err := uploadFileToS3(ctx, "", dumpPath, db, pipeReader, &instance)
+			err := uploadFileToS3(ctx, "", dumpPath, db, counter, &instance)
 			_ = pipeWriter.Close()
 			uploadDone[i] <- err
 			close(uploadDone[i])
@@ -294,6 +305,7 @@ func uploadWhileDumping(db string) {
 		}
 		notify.FailedDBList = append(notify.FailedDBList, db+" - Dump Error: "+err.Error())
 		FailedDBNames = append(FailedDBNames, db)
+		notify.RecordDB(notify.DBResult{Name: db, DumpError: err.Error()})
 		return
 	}
 
@@ -301,7 +313,9 @@ func uploadWhileDumping(db string) {
 		_ = writer.Close()
 	}
 
+	result := notify.DBResult{Name: db, Files: 1}
 	for i, channel := range uploadDone {
+		sent := notify.Upload{Target: s3TargetName(uploaders[i].instance), Total: 1}
 		select {
 		case uploadErr := <-channel:
 			if uploadErr != nil {
@@ -309,6 +323,7 @@ func uploadWhileDumping(db string) {
 				notify.FailedDBList = append(notify.FailedDBList, db+" to "+s3TargetName(uploaders[i].instance)+" - Error: "+uploadErr.Error())
 				FailedDBNames = append(FailedDBNames, db)
 			} else {
+				sent.Done = 1
 				message := strconv.Itoa(i+1) + ") " + db + " - " + "Successfully uploaded to S3: " + uploaders[i].instance.Endpoint
 				logger.Info(message)
 				notify.SuccessfulDBList = append(notify.SuccessfulDBList, db+" to "+s3TargetName(uploaders[i].instance))
@@ -318,7 +333,10 @@ func uploadWhileDumping(db string) {
 			notify.FailedDBList = append(notify.FailedDBList, db+" to "+s3TargetName(uploaders[i].instance)+" - Error: timeout")
 			FailedDBNames = append(FailedDBNames, db)
 		}
+		result.Uploads = append(result.Uploads, sent)
+		result.Bytes = max(result.Bytes, counters[i].n.Load())
 	}
+	notify.RecordDB(result)
 }
 
 // withoutEntriesFor returns the report entries that are not about any of dbs. An
@@ -394,6 +412,27 @@ func upload(name, db, filePath string, reached []int) {
 			}
 		}
 	}
+}
+
+// recordDumped adds a database whose dump files are in r.Paths to the run report, with how
+// many of them each upload target got, as counted in reached.
+func recordDumped(r notify.DBResult, reached []int) {
+	for i, target := range uploadTargets() {
+		r.Uploads = append(r.Uploads, notify.Upload{Target: target, Done: reached[i], Total: len(r.Paths)})
+	}
+	notify.RecordDB(r)
+}
+
+// countingReader counts the bytes read through it.
+type countingReader struct {
+	r io.Reader
+	n atomic.Int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n.Add(int64(n))
+	return n, err
 }
 
 // reportBackedUp adds db to the success report: one line per upload target that got

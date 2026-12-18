@@ -33,6 +33,8 @@ type Params struct {
 			Enabled            bool
 			OnlyOnError        bool
 			InsecureSkipVerify bool
+			Language           string // of the run report: en or tr; en if empty
+			LogoDir            string // folder holding mono-icon.png and mono-full.png for the run report
 			Info               EmailConfig
 			Error              EmailConfig
 		}

@@ -12,6 +12,8 @@ import (
 
 var emailStruct = &config.Parameters.Notify.Email
 
+// Email sends a plain alarm, such as the hourly uptime status. The end of a run is
+// reported by SendRunReport.
 func Email(subject string, message string, isError bool) error {
 	if !emailStruct.Enabled {
 		return nil
@@ -21,52 +23,40 @@ func Email(subject string, message string, isError bool) error {
 		return nil
 	}
 
-	var smtpHost, smtpPort, from, username, password string
-	var to []string
-
+	c := emailStruct.Info
 	if isError {
-		smtpHost = emailStruct.Error.SmtpHost
-		smtpPort = emailStruct.Error.SmtpPort
-		from = emailStruct.Error.From
-		username = emailStruct.Error.Username
-		password = emailStruct.Error.Password
-		to = strings.Split(emailStruct.Error.To, ",")
-	} else {
-		smtpHost = emailStruct.Info.SmtpHost
-		smtpPort = emailStruct.Info.SmtpPort
-		from = emailStruct.Info.From
-		username = emailStruct.Info.Username
-		password = emailStruct.Info.Password
-		to = strings.Split(emailStruct.Info.To, ",")
-	}
-	port, _ := strconv.Atoi(smtpPort)
-
-	d := gomail.NewDialer(smtpHost, port, username, password)
-	if emailStruct.InsecureSkipVerify {
-		d.TLSConfig = &tls.Config{InsecureSkipVerify: true}
+		c = emailStruct.Error
 	}
 
 	m := gomail.NewMessage()
-	m.SetHeader("From", from)
-	m.SetHeader("To", to...)
 	m.SetHeader("Subject", subject)
 	// The message is plain text with one item per line. An HTML-only body would run
 	// the lines together, so the HTML version keeps them with <br>.
 	m.SetBody("text/plain", message)
 	m.AddAlternative("text/html", strings.ReplaceAll(html.EscapeString(message), "\n", "<br>\n"))
 
+	return sendMessage(c, m)
+}
+
+// sendMessage sends m with the SMTP server, sender and recipients of c.
+func sendMessage(c config.EmailConfig, m *gomail.Message) error {
+	port, _ := strconv.Atoi(c.SmtpPort)
+	d := gomail.NewDialer(c.SmtpHost, port, c.Username, c.Password)
+	if emailStruct.InsecureSkipVerify {
+		d.TLSConfig = &tls.Config{InsecureSkipVerify: true}
+	}
+	m.SetHeader("From", c.From)
+	m.SetHeader("To", addresses(c.To)...)
 	return d.DialAndSend(m)
+}
 
-	// var auth smtp.Auth
-	// if username != "" || password != "" {
-	// 	auth = smtp.CRAMMD5Auth(username, password)
-	// } else {
-	// 	auth = smtp.PlainAuth("", username, password, smtpHost)
-	// }
-	// msg := []byte("From: " + from + "\r\n" +
-	// 	"To: " + to + "\r\n" +
-	// 	"Subject: [" + config.Parameters.Fqdn + "] " + subject + "\r\n\r\n" +
-	// 	message + "\r\n")
-
-	// return smtp.SendMail(smtpHost+":"+smtpPort, auth, from, []string{to}, msg)
+// addresses splits a comma separated list of email addresses.
+func addresses(list string) []string {
+	var to []string
+	for _, a := range strings.Split(list, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			to = append(to, a)
+		}
+	}
+	return to
 }

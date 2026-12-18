@@ -16,11 +16,11 @@ var logger *clog.CustomLogger = &clog.Logger
 var FailedDBList []string
 var SuccessfulDBList []string
 
-// SendSingleEntityAlarm sends the run's report: the failures, then the successes.
-// SendAlarm checks whether email and the webhook are enabled.
+// SendSingleEntityAlarm reports the end of a run: to the webhook, the failures and then
+// the successes; by email, the run report.
 func SendSingleEntityAlarm() {
 	if len(FailedDBList) != 0 {
-		SendAlarm("Failed to backup the following databases:\n- "+strings.Join(FailedDBList, "\n- "), true)
+		sendWebhook("Failed to backup the following databases:\n- "+strings.Join(FailedDBList, "\n- "), true)
 		// After a failure the webhook gets the success list as well, even with onlyOnError,
 		// so its report is complete. The setting is restored for the next scheduled run.
 		onlyOnError := webhookStruct.OnlyOnError
@@ -28,10 +28,12 @@ func SendSingleEntityAlarm() {
 		defer func() { webhookStruct.OnlyOnError = onlyOnError }()
 	}
 	if len(SuccessfulDBList) != 0 {
-		SendAlarm("Successfully backed up the following databases:\n- "+strings.Join(SuccessfulDBList, "\n- "), false)
+		sendWebhook("Successfully backed up the following databases:\n- "+strings.Join(SuccessfulDBList, "\n- "), false)
 	}
+	SendRunReport()
 }
 
+// SendAlarm sends message by email and to the webhook, if they are enabled.
 func SendAlarm(message string, isError bool) {
 	var subject string
 	if isError {
@@ -43,28 +45,33 @@ func SendAlarm(message string, isError bool) {
 	if err != nil {
 		logger.Error("Couldn't send mail. Error: " + err.Error())
 	}
+	sendWebhook(message, isError)
+}
 
+// engineName names the configured database system.
+func engineName() string {
+	switch config.Parameters.Database {
+	case "postgresql":
+		return "PostgreSQL"
+	case "mysql":
+		return "MySQL"
+	case "mongodb":
+		return "MongoDB"
+	case "mssql":
+		return "MSSQL"
+	case "oracle":
+		return "Oracle"
+	default:
+		return "PostgreSQL"
+	}
+}
+
+func sendWebhook(message string, isError bool) {
 	if !webhookStruct.Enabled || (webhookStruct.OnlyOnError && !isError) {
 		return
 	}
-	db := func() string {
-		switch config.Parameters.Database {
-		case "postgresql":
-			return "PostgreSQL"
-		case "mysql":
-			return "MySQL"
-		case "mongodb":
-			return "MongoDB"
-		case "mssql":
-			return "MSSQL"
-		case "oracle":
-			return "Oracle"
-		default:
-			return "PostgreSQL"
-		}
-	}()
 
-	identifier := "[ " + db + " - " + webhookStruct.ServerIdentifier + " ] "
+	identifier := "[ " + engineName() + " - " + webhookStruct.ServerIdentifier + " ] "
 
 	if isError {
 		message = identifier + "[:red_circle:] " + message

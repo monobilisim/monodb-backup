@@ -70,7 +70,7 @@ The configuration file is in YAML format. The available options are:
 - `archivePass` - Password to use for encrypting backups with 7z
 - `s3` - S3 configuration for backups
 - `minio` - Minio configuration for backups
-- `notify` - Email and webhook url notification configuration
+- `notify` - Email and webhook url notification configuration. At the end of each run, email sends one HTML report: the status, size and files of each database, disk usage and errors, with the run's log attached. It goes to the `info` recipients, and also to the `error` recipients when the run had errors; with `onlyOnError`, a run without errors sends none. `language` sets the report's language (`en` or `tr`), and `logoDir` the folder holding `mono-icon.png` and `mono-full.png` for its header and footer
 - `log` - Logging configuration
 
 See `config/config.sample.yml` for an example configuration file.
