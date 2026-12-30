@@ -97,7 +97,9 @@ func dumpSelection(db string, connArgs []string) ([]string, error) {
 	case "BASE TABLE":
 		return selection, nil
 	case "VIEW":
-		return []string{"--system=users"}, nil
+		// The dump compares columns of the mysql.user view with literals of its connection. That
+		// fails with "Illegal mix of collations" if both are utf8mb4 with different collations.
+		return []string{"--default-character-set=utf8", "--system=users"}, nil
 	case "":
 		return nil, errors.New("couldn't check how the users are stored: " + params.Remote.User + " has no privilege on mysql.user")
 	default:
