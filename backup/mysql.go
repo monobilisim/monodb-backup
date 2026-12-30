@@ -27,11 +27,15 @@ func isCommandAvailable(name string) (bool, string) {
 var mysqlCommand string = "/usr/bin/mysql"
 var dumpCommand string = "/usr/bin/mysqldump"
 
-func getMySQLList() []string {
-	mariadb, mysqlCommandTMP := isCommandAvailable("mariadb")
-	if mariadb {
-		mysqlCommand = mysqlCommandTMP
+// preferMariaDBClient makes mysqlCommand the mariadb client if there is one.
+func preferMariaDBClient() {
+	if mariadb, path := isCommandAvailable("mariadb"); mariadb {
+		mysqlCommand = path
 	}
+}
+
+func getMySQLList() []string {
+	preferMariaDBClient()
 	mysqlArgs := []string{"-e SHOW DATABASES;"}
 	if params.Remote.IsRemote {
 		mysqlArgs = append(mysqlArgs, "-h"+params.Remote.Host, "--port="+params.Remote.Port, "-u"+params.Remote.User, "-p"+params.Remote.Password)
@@ -55,6 +59,50 @@ func getMySQLList() []string {
 		}
 	}
 	return dbList
+}
+
+// grantTables are the tables of the mysql database that hold users, privileges and roles.
+// Which of them exist depends on the server.
+const grantTables = "'user','db','tables_priv','columns_priv','procs_priv','proxies_priv','global_grants','role_edges','default_roles','password_history','roles_mapping'"
+
+// dumpSelection returns the dump arguments that select what is backed up of db. Of the
+// mysql database that is only the users and their privileges. Since MariaDB 10.4 mysql.user
+// is a view without data of its own, so there they are dumped as CREATE USER and GRANT
+// statements. connArgs are the connection arguments of the dump.
+func dumpSelection(db string, connArgs []string) ([]string, error) {
+	if db != "mysql" {
+		return []string{db}, nil
+	}
+	preferMariaDBClient()
+	// information_schema hides what the account has no privilege on. Asking for the type of
+	// mysql.user, not whether global_priv exists, tells a missing privilege from an old server.
+	mysqlArgs := append([]string{"-NBe", "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA='mysql' AND TABLE_NAME IN (" + grantTables + ")"}, connArgs...)
+	var stderr bytes.Buffer
+	cmd := exec.Command(mysqlCommand, mysqlArgs...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, errors.New("couldn't check how the users are stored: " + err.Error() + " " + strings.TrimSpace(stderr.String()))
+	}
+	selection := []string{"mysql"}
+	var userType string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		table, tableType, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		if table == "user" {
+			userType = tableType
+		}
+		selection = append(selection, table)
+	}
+	switch userType {
+	case "BASE TABLE":
+		return selection, nil
+	case "VIEW":
+		return []string{"--system=users"}, nil
+	case "":
+		return nil, errors.New("couldn't check how the users are stored: " + params.Remote.User + " has no privilege on mysql.user")
+	default:
+		return nil, errors.New("couldn't check how the users are stored: mysql.user is a " + userType)
+	}
 }
 
 // func getTableList(db string) {
@@ -150,11 +198,20 @@ func getTableList(dbName, path string) ([]string, string, error) {
 	return tableList, filename, nil
 }
 
-func dumpAndUploadMySQL(db string, pipeWriters []*io.PipeWriter) error {
+func dumpAndUploadMySQL(db string, pipeWriters []*io.PipeWriter) (err error) {
+	if db == "mysql" {
+		// Abort the upload, so that a failed dump doesn't replace an earlier backup of the users.
+		defer func() {
+			if err != nil {
+				for _, pw := range pipeWriters {
+					_ = pw.CloseWithError(err)
+				}
+			}
+		}()
+	}
 	encrypted := params.ArchivePass != ""
 	var format string
-	var stderr bytes.Buffer
-	output := make([]byte, 100)
+	var stderr, dumpStderr bytes.Buffer
 	var writers []io.Writer
 	for _, pw := range pipeWriters {
 		writers = append(writers, pw)
@@ -182,22 +239,20 @@ func dumpAndUploadMySQL(db string, pipeWriters []*io.PipeWriter) error {
 		mysqlArgs = append(mysqlArgs, "-u"+params.Remote.User, "-p"+params.Remote.Password)
 	}
 
-	mysqlArgs = append(mysqlArgs, "--force", "--single-transaction", "--quick", "--skip-lock-tables", "--routines", "--triggers", "--events", db)
-
-	if db == "mysql" {
-		mysqlArgs = append(mysqlArgs, "user")
+	selection, err := dumpSelection(db, mysqlArgs)
+	if err != nil {
+		logger.Error("Couldn't back up " + db + " - Error: " + err.Error())
+		return err
 	}
+	mysqlArgs = append(mysqlArgs, "--force", "--single-transaction", "--quick", "--skip-lock-tables", "--routines", "--triggers", "--events")
+	mysqlArgs = append(mysqlArgs, selection...)
 	cmd := exec.Command(dumpCommand, mysqlArgs...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		logger.Error("Couldn't back up " + db + " - Error: " + err.Error())
 		return err
 	}
-	stderr2, err := cmd.StderrPipe()
-	if err != nil {
-		logger.Error("Couldn't back up " + db + " - Error: " + err.Error())
-		return err
-	}
+	cmd.Stderr = &dumpStderr
 
 	err = cmd.Start()
 	if err != nil {
@@ -224,15 +279,12 @@ func dumpAndUploadMySQL(db string, pipeWriters []*io.PipeWriter) error {
 	}
 	err = cmd.Wait()
 	if err != nil {
+		err = errors.New(err.Error() + " - " + strings.TrimSpace(dumpStderr.String()))
 		logger.Error("mysqldump process failed for " + db + " - Error: " + err.Error())
 		return err
 	}
-	n, _ := stderr2.Read(output)
-	if n > 0 {
-		if !strings.Contains(string(string(output[:n])), "[Warning] Using a password on the command line interface can be insecure.") {
-			logger.Error("Couldn't back up " + db + " - Error: " + string(string(output[:n])))
-			return errors.New(string(output[:n]))
-		}
+	if message := strings.TrimSpace(dumpStderr.String()); message != "" && !strings.Contains(message, "[Warning] Using a password on the command line interface can be insecure.") {
+		logger.Warn("mysqldump reported for " + db + ": " + message)
 	}
 	return nil
 }
@@ -322,10 +374,15 @@ func dumpMySQLDb(db, dst string) (string, string, error) {
 		mysqlArgs = append(mysqlArgs, "-u"+params.Remote.User, "-p"+params.Remote.Password)
 	}
 
-	mysqlArgs = append(mysqlArgs, "--single-transaction", "--quick", "--skip-lock-tables", "--routines", "--triggers", "--events", db)
+	selection, err := dumpSelection(db, mysqlArgs)
+	if err != nil {
+		logger.Error("Couldn't back up " + db + " - Error: " + err.Error())
+		return "", "", err
+	}
+	mysqlArgs = append(mysqlArgs, "--single-transaction", "--quick", "--skip-lock-tables", "--routines", "--triggers", "--events")
+	mysqlArgs = append(mysqlArgs, selection...)
 
 	if db == "mysql" {
-		mysqlArgs = append(mysqlArgs, "user")
 		name = dumpName(db+"_users", params.Rotation, "")
 	} else {
 		name = dumpName(db, params.Rotation, "")
