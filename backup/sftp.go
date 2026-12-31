@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"io"
 	"monodb-backup/config"
 	"net"
 	"os"
@@ -60,13 +61,14 @@ func SendSFTP(srcPath, dstPath, db string, target config.Target) error {
 	}
 
 	if params.Rotation.Enabled {
-		shouldRotate, newDst := rotate(db, target.Host)
+		shouldRotate, newDst := rotatedCopy(db, dstPath, target.Host)
 		if shouldRotate {
-			extension := strings.Split(dstPath, ".")
-			for i := 1; i < len(extension); i++ {
-				newDst = newDst + "." + extension[i]
-			}
 			newDst = target.Path + "/" + newDst
+			// The first transfer has read the file to its end.
+			if _, err := src.Seek(0, io.SeekStart); err != nil {
+				logger.Error("Couldn't read " + srcPath + " again for rotation - Error: " + err.Error())
+				return err
+			}
 			err = sendOverSFTP(srcPath, newDst, src, target, sftpCli)
 			if err != nil {
 				return err

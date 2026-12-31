@@ -159,14 +159,10 @@ func uploadFileToS3(ctx context.Context, src, dst, db string, reader io.Reader, 
 
 		targetID := s3Instance.instance.Bucket + "-" + s3Instance.instance.Endpoint + "-" + s3Instance.instance.AccessKey
 
-		shouldRotate, name := rotate(db, targetID)
+		shouldRotate, name := rotatedCopy(db, dst, targetID)
 
 		if s3Instance.instance.Path != "" {
 			name = s3Instance.instance.Path + "/" + name
-		}
-		extension := strings.Split(dst, ".")
-		for i := 1; i < len(extension); i++ {
-			name = name + "." + extension[i]
 		}
 
 		if shouldRotate {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"monodb-backup/config"
@@ -133,6 +134,49 @@ func rotate(db, targetID string) (bool, string) {
 		}
 	}
 	return false, ""
+}
+
+// dueCopies holds, by marker path, the copy that rotate called for of a database that is dumped
+// table by table. The marker is written after its first file, but the others are due as well.
+var dueCopies = map[string]string{}
+
+// rotatedCopy tells whether the dump stored at dst is also to be kept as a weekly or monthly
+// copy, and under which name. db is what the marker and the copy are named after.
+func rotatedCopy(db, dst, targetID string) (bool, string) {
+	file, ext := splitDumpName(dst)
+	if !params.BackupAsTables || params.Database == "mongodb" || db == "mysql" || db == "mysql_users" {
+		due, name := rotate(db, targetID)
+		return due, name + ext
+	}
+	marker := rotatedMarkerPath(db, targetID)
+	name, known := dueCopies[marker]
+	if !known {
+		var due bool
+		if due, name = rotate(db, targetID); !due {
+			return false, ""
+		}
+		dueCopies[marker] = name
+	}
+	dir, copyName, _ := strings.Cut(name, "/")
+	return true, dir + "/" + db + "/" + file + strings.TrimPrefix(copyName, db) + ext
+}
+
+// splitDumpName splits the file name in path into what comes before the day, hour or minute
+// that dumpName ends it with, and its extension. A .meta file has no such day.
+func splitDumpName(path string) (file, ext string) {
+	base := path[strings.LastIndex(path, "/")+1:]
+	stamp := dateNow.day
+	switch params.Rotation.Suffix {
+	case "hour":
+		stamp = dateNow.hour
+	case "minute":
+		stamp = dateNow.minute
+	}
+	if i := strings.LastIndex(base, "-"+stamp+"."); i >= 0 {
+		return base[:i], base[i+1+len(stamp):]
+	}
+	ext = filepath.Ext(base)
+	return strings.TrimSuffix(base, ext), ext
 }
 
 func nameWithPath(name string) (newName string) {

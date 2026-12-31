@@ -8,12 +8,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"monodb-backup/notify"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 )
 
 func isCommandAvailable(name string) (bool, string) {
@@ -26,6 +28,9 @@ func isCommandAvailable(name string) (bool, string) {
 
 var mysqlCommand string = "/usr/bin/mysql"
 var dumpCommand string = "/usr/bin/mysqldump"
+
+// passwordWarning is what every MySQL dump says since 5.6, after "Warning: " or "[Warning] ".
+const passwordWarning = "Using a password on the command line interface can be insecure."
 
 // preferMariaDBClient makes mysqlCommand the mariadb client if there is one.
 func preferMariaDBClient() {
@@ -99,7 +104,8 @@ func dumpSelection(db string, connArgs []string) ([]string, error) {
 	case "VIEW":
 		// The dump compares columns of the mysql.user view with literals of its connection. That
 		// fails with "Illegal mix of collations" if both are utf8mb4 with different collations.
-		return []string{"--default-character-set=utf8", "--system=users"}, nil
+		// --force is for the users that unknownUsersOnly is about.
+		return []string{"--default-character-set=utf8", "--force", "--system=users"}, nil
 	case "":
 		return nil, errors.New("couldn't check how the users are stored: " + params.Remote.User + " has no privilege on mysql.user")
 	default:
@@ -200,6 +206,53 @@ func getTableList(dbName, path string) ([]string, string, error) {
 	return tableList, filename, nil
 }
 
+// unknownUsersOnly tells whether a dump of the users failed only for users that the server itself
+// doesn't know. With skip_name_resolve MariaDB ignores those whose host is a name, but still
+// lists them. The dump has all the others.
+func unknownUsersOnly(db, message string) bool {
+	if db != "mysql" || message == "" {
+		return false
+	}
+	for _, line := range strings.Split(message, "\n") {
+		if !(strings.Contains(line, "'SHOW CREATE USER ") && strings.HasSuffix(line, "(1133)")) &&
+			!(strings.Contains(line, "'SHOW GRANTS FOR ") && strings.HasSuffix(line, "(1141)")) {
+			return false
+		}
+	}
+	logger.Warn("Left out users that the server ignores because of skip_name_resolve: " + message)
+	return true
+}
+
+var utf8Default = regexp.MustCompile(`(?m)^default-character-set\s+utf8(mb3)?\s*$`)
+
+// charsetArgs makes a dump program whose default is utf8, that of MySQL before 8.0, use utf8mb4.
+// With utf8 the server turns every character of 4 bytes, like emoji, into "?". Another
+// character set in my.cnf is left alone.
+func charsetArgs() []string {
+	command := dumpCommand
+	if ok, path := isCommandAvailable("mariadb-dump"); ok {
+		command = path
+	}
+	help, _ := exec.Command(command, "--help").Output()
+	if !utf8Default.Match(help) || bytes.Contains(help, []byte("Distrib 5.0.")) || bytes.Contains(help, []byte("Distrib 5.1.")) {
+		return nil
+	}
+	if params.Remote.IsRemote { // can be older than the program
+		cfg := mysql.NewConfig()
+		cfg.User, cfg.Passwd = params.Remote.User, params.Remote.Password
+		cfg.Net, cfg.Addr = "tcp", params.Remote.Host+":"+params.Remote.Port
+		cfg.Timeout = 5 * time.Second
+		if live, err := sql.Open("mysql", cfg.FormatDSN()); err == nil {
+			defer func() { _ = live.Close() }()
+			var known int
+			if live.QueryRow("SELECT COUNT(*) FROM information_schema.CHARACTER_SETS WHERE CHARACTER_SET_NAME = 'utf8mb4'").Scan(&known) == nil && known == 0 {
+				return nil
+			}
+		}
+	}
+	return []string{"--default-character-set=utf8mb4"}
+}
+
 func dumpAndUploadMySQL(db string, pipeWriters []*io.PipeWriter) (err error) {
 	if db == "mysql" {
 		// Abort the upload, so that a failed dump doesn't replace an earlier backup of the users.
@@ -246,6 +299,7 @@ func dumpAndUploadMySQL(db string, pipeWriters []*io.PipeWriter) (err error) {
 		logger.Error("Couldn't back up " + db + " - Error: " + err.Error())
 		return err
 	}
+	mysqlArgs = append(mysqlArgs, charsetArgs()...)
 	mysqlArgs = append(mysqlArgs, "--force", "--single-transaction", "--quick", "--skip-lock-tables", "--routines", "--triggers", "--events")
 	mysqlArgs = append(mysqlArgs, selection...)
 	cmd := exec.Command(dumpCommand, mysqlArgs...)
@@ -280,12 +334,15 @@ func dumpAndUploadMySQL(db string, pipeWriters []*io.PipeWriter) (err error) {
 		return err
 	}
 	err = cmd.Wait()
+	if err != nil && unknownUsersOnly(db, strings.TrimSpace(dumpStderr.String())) {
+		return nil
+	}
 	if err != nil {
 		err = errors.New(err.Error() + " - " + strings.TrimSpace(dumpStderr.String()))
 		logger.Error("mysqldump process failed for " + db + " - Error: " + err.Error())
 		return err
 	}
-	if message := strings.TrimSpace(dumpStderr.String()); message != "" && !strings.Contains(message, "[Warning] Using a password on the command line interface can be insecure.") {
+	if message := strings.TrimSpace(dumpStderr.String()); message != "" && !strings.Contains(message, passwordWarning) {
 		logger.Warn("mysqldump reported for " + db + ": " + message)
 	}
 	return nil
@@ -349,6 +406,7 @@ func dumpTable(db, table, dst string) (string, string, error) {
 		mysqlArgs = append(mysqlArgs, "-u"+params.Remote.User, "-p"+params.Remote.Password)
 	}
 
+	mysqlArgs = append(mysqlArgs, charsetArgs()...)
 	mysqlArgs = append(mysqlArgs, "--single-transaction", "--quick", "--skip-lock-tables", "--routines", "--triggers", "--events", db, table)
 	name = dumpName(db, params.Rotation, db+"_"+table)
 	return mysqlDump(db, name, dst, encrypted, mysqlArgs)
@@ -381,6 +439,7 @@ func dumpMySQLDb(db, dst string) (string, string, error) {
 		logger.Error("Couldn't back up " + db + " - Error: " + err.Error())
 		return "", "", err
 	}
+	mysqlArgs = append(mysqlArgs, charsetArgs()...)
 	mysqlArgs = append(mysqlArgs, "--single-transaction", "--quick", "--skip-lock-tables", "--routines", "--triggers", "--events")
 	mysqlArgs = append(mysqlArgs, selection...)
 
@@ -495,6 +554,9 @@ func mysqlDump(db, name, dst string, encrypted bool, mysqlArgs []string) (string
 		}
 	}
 	err = cmd.Wait()
+	if err != nil && unknownUsersOnly(db, strings.TrimSpace(mysqldumpStderr.String())) {
+		return dumpPath, name, nil
+	}
 	if err != nil {
 		logger.Error("mysqldump process failed for " + db + " - Error: " + err.Error() + " - " + mysqldumpStderr.String())
 		return "", "", err
@@ -502,7 +564,7 @@ func mysqlDump(db, name, dst string, encrypted bool, mysqlArgs []string) (string
 
 	if mysqldumpStderr.Len() > 0 {
 		outputStr := mysqldumpStderr.String()
-		if !strings.Contains(outputStr, "[Warning] Using a password on the command line interface can be insecure.") {
+		if !strings.Contains(outputStr, passwordWarning) {
 			logger.Error("Couldn't back up " + db + " - Error: " + outputStr)
 			return dumpPath, name, errors.New(outputStr)
 		}

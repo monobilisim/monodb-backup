@@ -58,6 +58,7 @@ func SendHourlyUptimeStatus() {
 func ResetRunState() {
 	Retrying = false
 	FailedDBNames = nil
+	dueCopies = map[string]string{}
 	notify.FailedDBList = nil
 	notify.SuccessfulDBList = nil
 	notify.StartRun()
