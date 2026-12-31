@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"os"
 	"runtime"
 	"time"
 
@@ -23,8 +24,16 @@ func main() {
 	} else {
 		configPath = "/etc/monodb-backup.yml"
 	}
+	if isRecoveryCommand(os.Args) {
+		if err := runRecovery(os.Args[1], os.Args[2:], configPath); err != nil {
+			fmt.Fprintln(os.Stderr, "Error: "+err.Error())
+			os.Exit(1)
+		}
+		return
+	}
 	printVersion := flag.Bool("version", false, "Prints version")
 	filePath := flag.String("config", configPath, "Path of the configuration file in YAML format")
+	binlogOnly := flag.Bool("binlog", false, "Archives the MariaDB binary logs written since the last run, instead of dumping databases")
 	flag.Parse()
 	if *printVersion {
 		fmt.Println("monodb-backup " + Version)
@@ -56,6 +65,13 @@ func main() {
 
 	}
 
+	if *binlogOnly {
+		if err := initBinlogBackup(); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+
 	if config.Parameters.RunEveryCron != "" {
 		c := cron.New()
 		if err := c.AddFunc(config.Parameters.RunEveryCron, initBackup); err != nil {
@@ -71,11 +87,20 @@ func main() {
 	// notify.SendAlarm("monodb-backup job finished.", false)
 }
 
-func initBackup() {
+func initRun() {
 	backup.ResetRunState()
 	if config.Parameters.BackupType.Type == "minio" || config.Parameters.BackupType.Type == "s3" {
 		backup.InitializeS3Session()
 	}
+}
+
+func initBinlogBackup() error {
+	initRun()
+	return backup.BackupBinlogs()
+}
+
+func initBackup() {
+	initRun()
 	backup.Backup()
 	if len(backup.FailedDBNames) > 0 && config.Parameters.Retry {
 		backup.Retrying = true

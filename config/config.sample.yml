@@ -35,6 +35,10 @@ remote:
   # for oracle: isRemote must be true and host must be host/SERVICE_NAME, e.g. 127.0.0.1/ORCL (port defaults to 1521)
 oracle: # only used when database is oracle. Backups use Data Pump (expdp from the server's Oracle home, must be on PATH)
   directory: DATA_PUMP_DIR # Oracle DIRECTORY object the database writes the raw dump to before it is compressed into backupDestination. DATA_PUMP_DIR if empty
+mysql: # point-in-time recovery for MariaDB and MySQL, needs log_bin and binlog_format = ROW on the server, and log_slave_updates on replicas and Galera nodes
+  binlogPosition: false # write the binary log position and GTID that match each dump into it, as comments. The user needs RELOAD and BINLOG MONITOR (MySQL: REPLICATION CLIENT)
+  binlogWorkDir: /var/lib/monodb-backup # state and temporary files of `monodb-backup -binlog`, and the temporary server of the recovery commands. -binlog needs REPLICATION SLAVE too, and uses remote.host and remote.port even if isRemote is false
+  binlogKeepDays: 0 # delete archived binary logs older than this many days; 0 keeps them. Has to be longer than the age of the oldest dump to recover from
 backupType:
   type: minio
   info:

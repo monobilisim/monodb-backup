@@ -11,11 +11,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"monodb-backup/notify"
 
-	"github.com/go-sql-driver/mysql"
+	_ "github.com/go-sql-driver/mysql"
 )
 
 func isCommandAvailable(name string) (bool, string) {
@@ -223,6 +222,38 @@ func unknownUsersOnly(db, message string) bool {
 	return true
 }
 
+// recoveryArgs returns the dump arguments that keep every character of db and, except for the
+// users in the mysql database, record the binary log position.
+func recoveryArgs(db string) []string {
+	var args []string
+	if db != "mysql" {
+		args = binlogPositionArgs() // first, it chooses the dump program that charsetArgs asks
+	}
+	return append(args, charsetArgs()...)
+}
+
+// binlogPositionArgs makes the dump program write the binary log file, position and GTID that
+// match the dump into it, as comments. Recovery replays the binary logs from there.
+func binlogPositionArgs() []string {
+	if !params.MySQL.BinlogPosition {
+		return nil
+	}
+	if ok, _ := isCommandAvailable("mariadb-dump"); !ok {
+		if found, path := isCommandAvailable("mysqldump"); found {
+			dumpCommand = path // from the same place as mysqlbinlog
+		}
+		// MySQL's own mysqldump warns about --master-data since 8.0.26, and newer ones lack it.
+		if programHas(dumpCommand, "--source-data") {
+			if usesGTIDs() {
+				return []string{"--source-data=2", "--set-gtid-purged=COMMENTED"}
+			}
+			return []string{"--source-data=2"} // COMMENTED would give an empty dump, and exit code 0
+		}
+		return []string{"--master-data=2"}
+	}
+	return []string{"--master-data=2"}
+}
+
 var utf8Default = regexp.MustCompile(`(?m)^default-character-set\s+utf8(mb3)?\s*$`)
 
 // charsetArgs makes a dump program whose default is utf8, that of MySQL before 8.0, use utf8mb4.
@@ -238,11 +269,7 @@ func charsetArgs() []string {
 		return nil
 	}
 	if params.Remote.IsRemote { // can be older than the program
-		cfg := mysql.NewConfig()
-		cfg.User, cfg.Passwd = params.Remote.User, params.Remote.Password
-		cfg.Net, cfg.Addr = "tcp", params.Remote.Host+":"+params.Remote.Port
-		cfg.Timeout = 5 * time.Second
-		if live, err := sql.Open("mysql", cfg.FormatDSN()); err == nil {
+		if live, err := openLive(); err == nil {
 			defer func() { _ = live.Close() }()
 			var known int
 			if live.QueryRow("SELECT COUNT(*) FROM information_schema.CHARACTER_SETS WHERE CHARACTER_SET_NAME = 'utf8mb4'").Scan(&known) == nil && known == 0 {
@@ -251,6 +278,43 @@ func charsetArgs() []string {
 		}
 	}
 	return []string{"--default-character-set=utf8mb4"}
+}
+
+func programHas(program, option string) bool {
+	help, _ := exec.Command(program, "--no-defaults", "--help").Output()
+	return bytes.Contains(help, []byte(option))
+}
+
+func usesGTIDs() bool {
+	live, err := openLive()
+	if err != nil {
+		return false
+	}
+	defer func() { _ = live.Close() }()
+	var mode string
+	return live.QueryRow("SELECT @@GLOBAL.gtid_mode").Scan(&mode) == nil && mode != "OFF"
+}
+
+// mysqlTool returns the name of a MariaDB program, or that of its counterpart on a machine
+// with MySQL.
+func mysqlTool(name string) string {
+	if !hasMySQLTools() {
+		return name
+	}
+	switch name {
+	case "mariadb":
+		return "mysql"
+	case "mariadb-dump":
+		return "mysqldump"
+	case "mariadb-binlog":
+		return "mysqlbinlog"
+	}
+	return name
+}
+
+func hasMySQLTools() bool {
+	mariadb, _ := isCommandAvailable("mariadb-binlog")
+	return !mariadb
 }
 
 func dumpAndUploadMySQL(db string, pipeWriters []*io.PipeWriter) (err error) {
@@ -299,7 +363,7 @@ func dumpAndUploadMySQL(db string, pipeWriters []*io.PipeWriter) (err error) {
 		logger.Error("Couldn't back up " + db + " - Error: " + err.Error())
 		return err
 	}
-	mysqlArgs = append(mysqlArgs, charsetArgs()...)
+	mysqlArgs = append(mysqlArgs, recoveryArgs(db)...)
 	mysqlArgs = append(mysqlArgs, "--force", "--single-transaction", "--quick", "--skip-lock-tables", "--routines", "--triggers", "--events")
 	mysqlArgs = append(mysqlArgs, selection...)
 	cmd := exec.Command(dumpCommand, mysqlArgs...)
@@ -367,6 +431,9 @@ func dumpDBWithTables(db, dst string) (dumpPaths, names, failedTables []string, 
 	}
 	dumpPaths = append(dumpPaths, metaFile)
 	names = append(names, filepath.Dir(dumpName(db, params.Rotation, ""))+"/"+db+".meta")
+	if params.MySQL.BinlogPosition {
+		tableList = dumpOrder(db, tableList)
+	}
 	for _, table := range tableList {
 		if db == "mysql" && table != "user" {
 			continue
@@ -406,7 +473,7 @@ func dumpTable(db, table, dst string) (string, string, error) {
 		mysqlArgs = append(mysqlArgs, "-u"+params.Remote.User, "-p"+params.Remote.Password)
 	}
 
-	mysqlArgs = append(mysqlArgs, charsetArgs()...)
+	mysqlArgs = append(mysqlArgs, recoveryArgs(db)...)
 	mysqlArgs = append(mysqlArgs, "--single-transaction", "--quick", "--skip-lock-tables", "--routines", "--triggers", "--events", db, table)
 	name = dumpName(db, params.Rotation, db+"_"+table)
 	return mysqlDump(db, name, dst, encrypted, mysqlArgs)
@@ -439,7 +506,7 @@ func dumpMySQLDb(db, dst string) (string, string, error) {
 		logger.Error("Couldn't back up " + db + " - Error: " + err.Error())
 		return "", "", err
 	}
-	mysqlArgs = append(mysqlArgs, charsetArgs()...)
+	mysqlArgs = append(mysqlArgs, recoveryArgs(db)...)
 	mysqlArgs = append(mysqlArgs, "--single-transaction", "--quick", "--skip-lock-tables", "--routines", "--triggers", "--events")
 	mysqlArgs = append(mysqlArgs, selection...)
 

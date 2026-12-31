@@ -9,9 +9,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// diskUsage gives the size of the file system holding path, the bytes used and the bytes
+// DiskUsage gives the size of the file system holding path, the bytes used and the bytes
 // free for unprivileged users, as df reports them.
-func diskUsage(path string) (size, used, avail uint64, err error) {
+func DiskUsage(path string) (size, used, avail uint64, err error) {
 	var st unix.Statfs_t
 	if err := unix.Statfs(path, &st); err != nil {
 		return 0, 0, 0, err

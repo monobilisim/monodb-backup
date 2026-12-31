@@ -6,9 +6,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// diskUsage gives the size of the volume holding path, the bytes used and the bytes free
+// DiskUsage gives the size of the volume holding path, the bytes used and the bytes free
 // for the current user.
-func diskUsage(path string) (size, used, avail uint64, err error) {
+func DiskUsage(path string) (size, used, avail uint64, err error) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return 0, 0, 0, err

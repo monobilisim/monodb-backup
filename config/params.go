@@ -22,6 +22,7 @@ type Params struct {
 	Rotation          Rotation
 	Remote            Remote
 	Oracle            Oracle
+	MySQL             MySQL
 	RunEveryCron      string
 	BackupType        BackupType
 	Retry             bool
@@ -92,6 +93,12 @@ type Remote struct {
 
 type Oracle struct {
 	Directory string // Oracle DIRECTORY object expdp writes the raw dump to; DATA_PUMP_DIR if empty
+}
+
+type MySQL struct {
+	BinlogPosition bool   // record the binary log position in dumps, for point-in-time recovery
+	BinlogWorkDir  string // where -binlog keeps its state and recovery its temporary server; /var/lib/monodb-backup if empty
+	BinlogKeepDays int    // delete archived binary logs older than this; never if 0
 }
 
 type Webhook struct {

@@ -457,7 +457,7 @@ func newDBView(db *DBResult, t *reportText) dbView {
 }
 
 func newDiskView(dir string, isShare bool, t *reportText) *diskView {
-	size, used, avail, err := diskUsage(existingDir(dir))
+	size, used, avail, err := DiskUsage(existingDir(dir))
 	if err != nil || used+avail == 0 {
 		return nil
 	}

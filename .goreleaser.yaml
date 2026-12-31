@@ -19,6 +19,8 @@ archives:
   - format: binary
 checksum:
   disable: true
+release:
+  prerelease: auto # a tag like v3.9.0-beta.1 doesn't become the latest release
 snapshot:
   name_template: "{{ incpatch .Version }}-next"
 changelog:
